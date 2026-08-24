@@ -1,1 +1,4 @@
 .DS_Store
+rrdtool-demo/rrd/*.rrd
+rrdtool-demo/graphs/
+rrdtool-demo/collector.log
