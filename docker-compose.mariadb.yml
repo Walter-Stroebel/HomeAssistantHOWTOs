@@ -1,0 +1,20 @@
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: ha-mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: changeme_root
+      MARIADB_DATABASE: homeassistant
+      MARIADB_USER: homeassistant
+      MARIADB_PASSWORD: changeme_ha
+    ports:
+      - "127.0.0.1:3309:3306"
+    volumes:
+      - ha-mariadb-data:/var/lib/mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+volumes:
+  ha-mariadb-data:
