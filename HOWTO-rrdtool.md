@@ -124,31 +124,81 @@ if (hu < 5 || hu > 100) {
 }
 ```
 
-## Act 3: what RRDtool does with the same gaps
+## Act 3: what RRDtool does with the same gaps — and a second wrong turn
 
 In parallel with the Lovelace dashboard, the same MQTT stream was piped
 into RRDtool (`rrdtool-demo/` in this repo — `collect.sh` subscribes
 `rl/#` and feeds each reading into one RRD per sensor; `graph.sh`
 renders a PNG). Where HA drew a hard drop to 0, RRDtool drew a narrower
-trough:
+trough — humidity briefly plotted in the 30s-40s against a real value
+that never left the high 50s. Confirmed against `raw-readings.log`
+(every MQTT message tee'd to disk before `rrdtool update`) that the raw
+stream carried no bad value at any of these timestamps — RRDtool's own
+consolidation, linearly interpolating across an update gap, was doing
+this to itself.
 
-Same humidity sensor, same night — RRDtool interpolates across a
-missed update rather than coercing to zero, so the artifact is smaller,
-but it's still an artifact: humidity briefly plotted in the 30s-40s
-against a real value that never left the high 50s. Confirmed against
-`raw-readings.log` (every MQTT message tee'd to disk before
-`rrdtool update`, added specifically to make this traceable) — the raw
-stream carried no bad value at any of these timestamps. RRDtool's own
-consolidation is doing this, by linearly interpolating across an
-update gap that straddles its heartbeat window awkwardly. Tightening
-`heartbeat` closer to the actual `step` (currently 90s heartbeat over a
-30s step, chosen before any of this was known) would make RRDtool
-declare these spans properly `unknown` sooner instead of bridging them
-— a real, but separate, fix for a different, smaller bug than Acts 1–2.
+The first attempted fix was `--step 300` on the graph (matching the
+sensors' actual publish cadence instead of the RRD's raw 30s
+resolution) — necessary, and it did kill a genuinely wrong sawtooth of
+disconnected single-point spikes the raw resolution was drawing through
+every gap. But the humidity graph *still* looked oddly gappy next to
+temperature/pressure/light afterward, worth chasing rather than
+shrugging off.
 
-Better than fabricating a hard zero from thin air, but still not
-correct, and worth knowing if you're about to trust an RRD graph the
-same way the Lovelace dashboard was trusted at the start of this.
+The actual reason: RealWorld only publishes to MQTT `if (hu != l_hu)` —
+on change, not on a fixed interval (`RL.java`, `fetchSensor()`).
+Temperature and light change almost every polling cycle in a normal
+office; humidity, reported to one decimal place, can legitimately sit
+on the same value for 20+ minutes. **Those gaps are correct** — real
+"no news" periods, not missing data — confirmed by measuring the actual
+inter-publish gaps in `raw-readings.log` (median 52s, 90th percentile
+~5 minutes, longest real gap ~22 minutes).
+
+The bug was RRDtool's `heartbeat` (90s, same for every sensor, set
+before any of this was known) being far shorter than humidity's normal
+"no news" interval — so RRD marked those honest silences `unknown`
+rather than holding the last value flat, which is what "no news" should
+look like on a graph. Fixed with `rrdtool tune humidity.rrd -h
+value:3600` — raises only humidity's heartbeat to comfortably cover its
+real update cadence, without touching the other three sensors, which
+didn't have this problem. `tune` changes the setting on a live RRD with
+no data loss; it only affects consolidation of *future* updates, so the
+already-recorded gaps in an existing graph stay as they are — this is a
+going-forward fix, not a retroactive one.
+
+The lesson generalizes past this one glitch: **heartbeat has to match
+each individual data source's actual "how often would I expect to hear
+from you" cadence, not a single value copy-pasted across every DS in
+a project.** A "publish on change" sensor and a "publish every cycle"
+sensor are different signals wearing the same RRD file format, and
+RRDtool will not infer that difference for you.
+
+For anyone creating these RRDs fresh (the four in `rrdtool-demo/rrd/`
+were deliberately hand-run once on the command line rather than
+scripted, specifically so this step is visible rather than hidden in a
+`.sh` file), the corrected version looks like this — same as before for
+temperature/pressure/light, humidity gets its own longer heartbeat:
+
+```
+rrdtool create rrd/temperature.rrd --step 30 \
+  DS:value:GAUGE:90:-40:60 \
+  RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
+rrdtool create rrd/pressure.rrd --step 30 \
+  DS:value:GAUGE:90:800:1100 \
+  RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
+rrdtool create rrd/humidity.rrd --step 30 \
+  DS:value:GAUGE:3600:0:100 \
+  RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
+rrdtool create rrd/light.rrd --step 30 \
+  DS:value:GAUGE:90:0:100 \
+  RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
+```
+
+An existing RRD created with the wrong heartbeat doesn't need
+recreating — `rrdtool tune humidity.rrd -h value:3600` changes it in
+place, no data loss, effective for updates from that point forward
+(it can't retroactively un-gap history that was already recorded under
+the old, too-short heartbeat).
 
 ## Act 4: what two years of clean data actually looks like
 
