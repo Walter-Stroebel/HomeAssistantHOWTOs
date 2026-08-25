@@ -124,7 +124,7 @@ if (hu < 5 || hu > 100) {
 }
 ```
 
-## Act 3: what RRDtool does with the same gaps — and a second wrong turn
+## Act 3: what RRDtool does with the same gaps — fumbling with RRD, honestly
 
 In parallel with the Lovelace dashboard, the same MQTT stream was piped
 into RRDtool (`rrdtool-demo/` in this repo — `collect.sh` subscribes
@@ -158,47 +158,72 @@ The bug was RRDtool's `heartbeat` (90s, same for every sensor, set
 before any of this was known) being far shorter than humidity's normal
 "no news" interval — so RRD marked those honest silences `unknown`
 rather than holding the last value flat, which is what "no news" should
-look like on a graph. Fixed with `rrdtool tune humidity.rrd -h
-value:3600` — raises only humidity's heartbeat to comfortably cover its
-real update cadence, without touching the other three sensors, which
-didn't have this problem. `tune` changes the setting on a live RRD with
-no data loss; it only affects consolidation of *future* updates, so the
-already-recorded gaps in an existing graph stay as they are — this is a
-going-forward fix, not a retroactive one.
+look like on a graph. First fix attempt: `rrdtool tune humidity.rrd -h
+value:3600`, raising only humidity's heartbeat, on the assumption that
+temperature/pressure/light — which change almost every polling cycle —
+didn't have this problem.
 
-The lesson generalizes past this one glitch: **heartbeat has to match
-each individual data source's actual "how often would I expect to hear
-from you" cadence, not a single value copy-pasted across every DS in
-a project.** A "publish on change" sensor and a "publish every cycle"
-sensor are different signals wearing the same RRD file format, and
-RRDtool will not infer that difference for you.
+**That assumption was wrong, and it took Walter looking at the "fixed"
+dashboard to catch it** — the temperature and pressure graphs had the
+exact same spikes-to-axis-floor artifact, just smaller and easier to
+miss at a glance, because their real gaps are rarer (a slow network
+hiccup, a missed poll) rather than baked into the sensor's own publish
+logic the way humidity's is. Measuring actual inter-publish gaps in
+`raw-readings.log` for all four topics confirms it — every sensor
+except light had a real max gap well past the shared 90s heartbeat:
+
+| sensor | median gap | p90 gap | max gap observed |
+|---|---|---|---|
+| light | ~15s | 52s | 56s |
+| temperature | 28s | 108s | 381s |
+| humidity | 52s | ~293s | 1353s |
+| pressure | — | 432s | 676s |
+
+Light's cadence is tight enough that the shared 90s heartbeat was
+never actually wrong for it. The other three all needed their own,
+individually-measured heartbeat — not "tighten it" (the earlier, also
+wrong, first guess in this same investigation), not "loosen just the
+one sensor that looked broken," but **measure each data source's own
+real gap distribution and set heartbeat from that, per sensor.**
+
+`rrdtool tune` alone wasn't enough to actually fix the dashboard,
+either — it only changes how *future* updates are consolidated; the
+`-nan` slots already baked into the last 24h of history under the old,
+too-short heartbeat don't get retroactively repaired. The real fix was
+to rebuild each 24h RRD from scratch (correct heartbeat from the start)
+and backfill it from RealWorld's own MySQL log for that exact window —
+the same clean, gap-free, minute-resolution ground truth used for the
+[2-year graphs in Act 4](#act-4-what-two-years-of-clean-data-actually-looks-like) below — then let the live MQTT collector
+continue from where the backfill left off.
 
 For anyone creating these RRDs fresh (the four in `rrdtool-demo/rrd/`
 were deliberately hand-run once on the command line rather than
 scripted, specifically so this step is visible rather than hidden in a
-`.sh` file), the corrected version looks like this — same as before for
-temperature/pressure/light, humidity gets its own longer heartbeat:
+`.sh` file), the corrected version — heartbeat tuned per sensor from
+measured data, not copy-pasted — looks like this:
 
 ```
 rrdtool create rrd/temperature.rrd --step 30 \
-  DS:value:GAUGE:90:-40:60 \
+  DS:value:GAUGE:600:-40:60 \
   RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
 rrdtool create rrd/pressure.rrd --step 30 \
-  DS:value:GAUGE:90:800:1100 \
+  DS:value:GAUGE:900:800:1100 \
   RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
 rrdtool create rrd/humidity.rrd --step 30 \
   DS:value:GAUGE:3600:0:100 \
   RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
 rrdtool create rrd/light.rrd --step 30 \
-  DS:value:GAUGE:90:0:100 \
+  DS:value:GAUGE:300:0:100 \
   RRA:AVERAGE:0.5:1:2880 RRA:AVERAGE:0.5:10:2016 RRA:AVERAGE:0.5:120:8760
 ```
 
-An existing RRD created with the wrong heartbeat doesn't need
-recreating — `rrdtool tune humidity.rrd -h value:3600` changes it in
-place, no data loss, effective for updates from that point forward
-(it can't retroactively un-gap history that was already recorded under
-the old, too-short heartbeat).
+The general lesson, arrived at the hard way, twice, in the same
+investigation: **heartbeat is not a single value you pick once and
+apply project-wide — it's a per-data-source setting that has to match
+that specific source's real publish cadence, measured, not guessed.**
+Every sensor in this demo shares one MQTT broker, one collector script,
+and one RRD schema, and still needed four different answers. If you
+only fix the one gap you can see, assume there are others you can't.
 
 ## Act 4: what two years of clean data actually looks like
 
@@ -227,22 +252,34 @@ running for two years.
 
 ## What this is actually about
 
-Three separate, small, boring bugs, none of them dramatic on their own:
-a dashboard card that coerces missing data to zero, two sanitizer
-thresholds in one file that drifted out of sync, and an RRD heartbeat
-tuned before anyone knew what it needed to tune against. None of them
+A handful of separate, small, boring bugs, none of them dramatic on
+their own: a dashboard card that coerces missing data to zero, two
+sanitizer thresholds in one file that drifted out of sync, and an RRD
+heartbeat tuned once, declared fixed, and found to still be wrong on
+three-quarters of the sensors it was supposed to cover. None of them
 would have surfaced without actually running the thing overnight and
-looking hard at what came back — and, in this case, without someone
+looking hard at what came back — and, repeatedly, without someone
 looking over the AI's shoulder and saying "that conclusion looks
-suspicious" not once but twice. The first AI-generated explanation was
-plausible, partially correct, and still wrong on its own; the second
-attempt jumped to "sensor glitch" a beat too early, before actually
-reading the source code that had the real answer sitting in it the
-whole time. Both times, the fix was the same: go one level closer to
-the actual source of truth (the restart logs, then the raw MQTT log,
-then RealWorld's own database) instead of trusting the graph.
+suspicious," or "that's still wrong," or "that graph doesn't look like
+the others." The first AI-generated restart explanation was plausible,
+partially correct, and still wrong on its own. The next attempt jumped
+to "sensor glitch" a beat too early, before actually reading the source
+code that had the real answer in it the whole time. Then, fixing the
+RRD heartbeat for the one sensor with the visibly obvious problem and
+calling it done — when the identical bug was sitting quietly in two
+other graphs on the same dashboard, just smaller. Every one of those
+corrections came from a human actually looking at the output, not from
+the AI catching its own mistake first.
+
+The fix, every single time, was the same: go one level closer to the
+actual source of truth — the restart logs, then the raw MQTT log, then
+RealWorld's own database, then a plain measurement of every sensor's
+real gap distribution instead of trusting the one graph that happened
+to look broken — instead of trusting the dashboard, the RRD, or the
+first "fixed" screenshot.
 
 If you're building anything — dashboard, alert, report — on top of
 time-series sensor data, whatever tool you're using has made a decision
 about what to do with a gap or a bad reading, and that decision is
-probably not documented anywhere you'll find before it bites you.
+probably not documented anywhere you'll find before it bites you. And
+if an AI tells you it's fixed, check the other three graphs anyway.
