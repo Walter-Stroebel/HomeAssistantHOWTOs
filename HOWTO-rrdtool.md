@@ -2,13 +2,13 @@
 
 ## The setup
 
-An existing app of mine, [RealWorld](https://github.com/Walter-Stroebel)
-(a Java Swing dashboard I've run on a Pi for years, reading a DIY
-temperature/pressure/humidity/light sensor and logging it to its own
-MySQL database), got wired into Home Assistant over MQTT for [HOWTO
-#2](README.md) — a plain Lovelace history-graph dashboard, no custom
-cards. Left running overnight to accumulate real shape before writing
-it up as a success story.
+An existing app of mine — a small always-on program that reads a DIY
+temperature/pressure/humidity/light sensor and publishes the readings
+to MQTT, unrelated to Home Assistant itself — got wired into Home
+Assistant over MQTT for [HOWTO #2](HOWTO-mqtt-dashboard.md), a plain
+Lovelace history-graph dashboard, no custom cards. Left running
+overnight to accumulate real shape before writing it up as a success
+story.
 
 It did not go as planned, in a good way. What follows is what actually
 happened, including the wrong turns — mine and the AI assistant's I was
