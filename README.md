@@ -7,6 +7,14 @@ is more work than the one that's already built in.
 Every HOWTO here was actually run against a live Home Assistant instance
 before being written down. No copy-pasted advice, no "should work."
 
+## Authorship
+
+These writeups are drafted by Claude (Anthropic), working alongside me
+against a real testbed, and proofread/corrected by me before anything
+gets committed. Where it's relevant to the story itself (see
+[HOWTO-rrdtool.md](HOWTO-rrdtool.md)), the AI's own wrong turns are
+described honestly rather than edited out.
+
 ## HOWTOs
 
 - [**Stop fighting Recorder/SQLite bloat — just point it at MariaDB**](HOWTO-useMariadb.md).

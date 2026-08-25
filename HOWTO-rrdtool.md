@@ -14,6 +14,10 @@ It did not go as planned, in a good way. What follows is what actually
 happened, including the wrong turns — mine and the AI assistant's I was
 working with. Nothing here is staged or cleaned up after the fact.
 
+*(Drafted by Claude, proofread and corrected by me — see the
+[README](README.md#authorship) for how that division of labor works on
+this repo.)*
+
 ## Act 1: the dashboard shows impossible values
 
 By morning, the Lovelace dashboard for the RealWorld sensors looked

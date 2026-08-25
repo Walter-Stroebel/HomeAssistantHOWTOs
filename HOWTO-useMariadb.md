@@ -19,6 +19,9 @@ existing data automatically, no export/import dance required.
 This isn't a guess — the steps below were run against a live HA
 container to confirm the migration actually happens and nothing breaks.
 
+*(Drafted by Claude, proofread and corrected by me — see the
+[README](README.md#authorship).)*
+
 ## What you need
 
 - Home Assistant running in a container (this was tested against the
