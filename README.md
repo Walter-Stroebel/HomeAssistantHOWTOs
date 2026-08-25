@@ -14,6 +14,14 @@ before being written down. No copy-pasted advice, no "should work."
   integrations and hand-tune retention YAML to fight it, and the actual
   fix is one `db_url` line — Recorder migrates the data for you.
 
+- [**Your dashboard is lying to you — a real overnight investigation, warts and all**](HOWTO-rrdtool.md).
+  An "impossible" sensor dip on a fresh Lovelace dashboard turned into
+  three separate real bugs: HA's history-graph card fabricating zero
+  from a restart-induced dropout, a years-old sanitizer inconsistency
+  in an existing app, and RRDtool's own interpolation artifact — plus
+  two years of real backfilled data to show what honest long-range
+  sensor graphs actually look like once those are fixed.
+
 More to come as they turn up.
 
 ## License

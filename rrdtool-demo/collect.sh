@@ -8,7 +8,9 @@ set -euo pipefail
 
 BROKER_HOST="${BROKER_HOST:-localhost}"
 BROKER_PORT="${BROKER_PORT:-1883}"
-RRD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rrd"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RRD_DIR="$SCRIPT_DIR/rrd"
+RAW_LOG="$SCRIPT_DIR/raw-readings.log"
 
 declare -A TOPIC_TO_RRD=(
   [rl/temperature]="$RRD_DIR/temperature.rrd"
@@ -19,6 +21,7 @@ declare -A TOPIC_TO_RRD=(
 
 mosquitto_sub -h "$BROKER_HOST" -p "$BROKER_PORT" -t 'rl/#' -v |
 while read -r topic value; do
+  echo "$(date '+%Y-%m-%d %H:%M:%S') $topic $value" >> "$RAW_LOG"
   rrd="${TOPIC_TO_RRD[$topic]:-}"
   if [ -n "$rrd" ]; then
     rrdtool update "$rrd" "N:$value" || echo "update failed for $topic=$value" >&2
